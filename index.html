@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>智慧停車場 Webcam 辨識與計費系統</title>
+  <style>
+    :root {
+      --bg-dark: #0f172a;
+      --panel-bg: #1e293b;
+      --border-color: #334155;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --spot-empty: #10b981;
+      --spot-parked: #3b82f6;
+      --spot-exiting: #f59e0b;
+      --queue-active: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    }
+
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      max-width: 1480px;
+      margin: 0 auto;
+    }
+
+    header {
+      background: var(--panel-bg);
+      padding: 16px 20px;
+      border-radius: 12px;
+      border: 1px solid var(--border-color);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .title-area h1 { font-size: 1.35rem; margin-bottom: 4px; }
+    .title-area p { color: var(--text-muted); font-size: 0.85rem; }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(105px, 1fr));
+      gap: 10px;
+    }
+
+    .stat-card {
+      background: var(--bg-dark);
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+      text-align: center;
+    }
+
+    .stat-card .label { font-size: 0.75rem; color: var(--text-muted); margin-bottom: 3px; }
+    .stat-card .value { font-size: 1.2rem; font-weight: bold; color: #38bdf8; }
+    .stat-card .value.money { color: #34d399; }
+    .stat-card .value.lost { color: #f87171; }
+
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    button {
+      background: #3b82f6;
+      color: white;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.85rem;
+      transition: opacity 0.2s;
+    }
+    button:hover { opacity: 0.85; }
+    button.secondary { background: #475569; }
+    button.warning { background: #d97706; }
+    button.success { background: #059669; }
+
+    .webcam-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    @media (max-width: 900px) {
+      .webcam-row { grid-template-columns: 1fr; }
+    }
+
+    .cam-card {
+      background: var(--panel-bg);
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .cam-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.95rem;
+      font-weight: bold;
+    }
+
+    .rec-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.75rem;
+      color: #f87171;
+      background: rgba(239, 68, 68, 0.15);
+      padding: 3px 8px;
+      border-radius: 99px;
+    }
+
+    .rec-dot {
+      width: 8px;
+      height: 8px;
+      background: #ef4444;
+      border-radius: 50%;
+      animation: blink 1s infinite;
+    }
+
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
+
+    .cam-screen {
+      background: #020617;
+      border: 2px solid #334155;
+      border-radius: 8px;
+      height: 118px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      padding: 10px;
+    }
+
+    .scan-box {
+      border: 2px dashed #38bdf8;
+      padding: 8px 20px;
+      border-radius: 6px;
+      text-align: center;
+      background: rgba(56, 189, 248, 0.05);
+      transition: all 0.25s;
+      width: 100%;
+      max-width: 520px;
+    }
+
+    .scan-box.active {
+      border-style: solid;
+      border-color: #10b981;
+      background: rgba(16, 185, 129, 0.15);
+      box-shadow: 0 0 15px rgba(16, 185, 129, 0.25);
+    }
+
+    .scan-box.blocked {
+      border-style: solid;
+      border-color: #ef4444;
+      background: rgba(239, 68, 68, 0.2);
+      box-shadow: 0 0 15px rgba(239, 68, 68, 0.3);
+    }
+
+    .plate-text {
+      font-family: 'Courier New', monospace;
+      font-size: 1.45rem;
+      font-weight: 900;
+      letter-spacing: 2px;
+      color: #f8fafc;
+    }
+
+    .cam-subtext {
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      margin-top: 4px;
+    }
+
+    .gate-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--bg-dark);
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 0.82rem;
+    }
+
+    .gate-status { font-weight: bold; padding: 2px 8px; border-radius: 4px; }
+    .gate-closed { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+    .gate-open { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+
+    .manual-input-group { display: flex; gap: 8px; }
+
+    input[type="text"] {
+      flex: 1;
+      background: var(--bg-dark);
+      border: 1px solid #475569;
+      color: white;
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 0.9rem;
+      text-transform: uppercase;
+    }
+    input[type="text"]:focus { outline: none; border-color: #38bdf8; }
+
+    /* 出場結算單卡片 */
+    .receipt-card {
+      background: var(--bg-dark);
+      border: 1px solid #475569;
+      border-left: 4px solid #34d399;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 0.82rem;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 6px 12px;
+    }
+    .receipt-card span.k { color: var(--text-muted); }
+    .receipt-card strong.v { color: #f8fafc; }
+    .receipt-card strong.fee { color: #34d399; font-size: 0.95rem; }
+
+    .main-layout {
+      display: grid;
+      grid-template-columns: 2.1fr 1fr;
+      gap: 16px;
+    }
+
+    @media (max-width: 960px) {
+      .main-layout { grid-template-columns: 1fr; }
+      .stats-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .panel {
+      background: var(--panel-bg);
+      padding: 18px;
+      border-radius: 12px;
+      border: 1px solid var(--border-color);
+    }
+
+    .panel h2 {
+      font-size: 1.05rem;
+      margin-bottom: 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .gate-section {
+      margin-bottom: 18px;
+      background: var(--bg-dark);
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px dashed var(--border-color);
+    }
+
+    .gate-header {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .queue-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+
+    .queue-slot {
+      height: 65px;
+      border-radius: 8px;
+      border: 2px dashed #475569;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      transition: all 0.3s;
+    }
+
+    .queue-slot.occupied {
+      border-style: solid;
+      border-color: var(--queue-active);
+      background: rgba(239, 68, 68, 0.15);
+      color: white;
+    }
+
+    .queue-slot.scanning { border-color: #eab308; background: rgba(234, 179, 8, 0.2); }
+
+    .parking-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+
+    @media (max-width: 600px) { .parking-grid { grid-template-columns: repeat(2, 1fr); } }
+
+    .spot {
+      height: 105px;
+      border-radius: 8px;
+      padding: 9px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      border: 2px solid var(--spot-empty);
+      background: rgba(16, 185, 129, 0.1);
+      transition: all 0.25s ease;
+    }
+
+    .spot.parked { border-color: var(--spot-parked); background: rgba(59, 130, 246, 0.2); cursor: pointer; }
+    .spot.parked:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3); }
+
+    .spot.exiting {
+      border-color: var(--spot-exiting);
+      background: rgba(245, 158, 11, 0.25);
+      animation: pulse 1s infinite;
+    }
+
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.7; } }
+
+    .spot-top { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-muted); }
+    .spot-plate { font-size: 1rem; font-weight: bold; text-align: center; letter-spacing: 0.5px; }
+    .spot-info { font-size: 0.72rem; text-align: center; color: #cbd5e1; line-height: 1.3; }
+
+    .log-container {
+      height: 510px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 0.82rem;
+      padding-right: 4px;
+    }
+
+    .log-item {
+      padding: 7px 10px;
+      border-radius: 6px;
+      background: var(--bg-dark);
+      border-left: 3px solid #64748b;
+      line-height: 1.4;
+    }
+
+    .log-item.in { border-left-color: #3b82f6; }
+    .log-item.out { border-left-color: #10b981; }
+    .log-item.blocked { border-left-color: #ef4444; background: rgba(239, 68, 68, 0.12); color: #fecaca; }
+    .log-item.lost { border-left-color: #f97316; color: #fdba74; }
+    .log-item.report { border-left-color: #a855f7; background: rgba(168, 85, 247, 0.15); }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="title-area">
+      <h1>🅿️ 智慧停車場 Webcam 辨識與計費系統</h1>
+      <p>時間流速：1秒 ＝ 5分鐘 ｜ 費率：≤4hr $20/hr，>4hr $30/hr，單日上限 $300（未滿1hr算1hr）</p>
+    </div>
+
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="label">模擬時間 (第 <span id="day-display">1</span> 天)</div>
+        <div class="value" id="clock-display">00:00</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">剩餘空位</div>
+        <div class="value" id="empty-display">20 / 20</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">今日累計營收</div>
+        <div class="value money" id="revenue-display">$0</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">已服務車輛</div>
+        <div class="value" id="served-display">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="label">客滿流失車輛</div>
+        <div class="value lost" id="lost-display">0</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="btn-toggle" onclick="toggleSimulation()">⏸️ 暫停模擬</button>
+      <button id="btn-speed" class="secondary" onclick="toggleSpeed()">⚡ 速度：1x (1秒=5分)</button>
+      <button class="secondary" onclick="toggleAutoSpawn()" id="btn-autospawn">🤖 自動隨機來車：開啟</button>
+      <button class="secondary" onclick="exportCsv()">📄 匯出結算 CSV</button>
+    </div>
+  </header>
+
+  <div class="webcam-row">
+    <!-- 入口 Webcam -->
+    <div class="cam-card">
+      <div class="cam-header">
+        <span>📷 入口閘門 Webcam 辨識器 (進場耗時 5 分鐘)</span>
+        <span class="rec-badge"><span class="rec-dot"></span> LIVE OCR</span>
+      </div>
+      <div class="cam-screen">
+        <div class="scan-box" id="entry-scan-box">
+          <div class="plate-text" id="entry-cam-plate">等待車輛感應...</div>
+          <div class="cam-subtext" id="entry-cam-detail">偵測車牌入場、阻擋重複入場</div>
+        </div>
+      </div>
+      <div class="gate-bar">
+        <span>入口柵門狀態：</span>
+        <span class="gate-status gate-closed" id="entry-gate-status">⛔ 柵門放下 (待機中)</span>
+      </div>
+      <div class="manual-input-group">
+        <input type="text" id="input-entry-plate" placeholder="鍵盤輸入進場車牌 (如 ABC-1234) 或留空隨機" maxlength="10" onkeydown="if(event.key==='Enter') handleManualEntry()">
+        <button class="success" onclick="handleManualEntry()">⌨️ 偵測入場</button>
+      </div>
+    </div>
+
+    <!-- 出口 Webcam -->
+    <div class="cam-card">
+      <div class="cam-header">
+        <span>📷 出口閘門 Webcam 辨識器 (繳費耗時 10 分鐘)</span>
+        <span class="rec-badge"><span class="rec-dot"></span> LIVE OCR</span>
+      </div>
+      <div class="cam-screen">
+        <div class="scan-box" id="exit-scan-box">
+          <div class="plate-text" id="exit-cam-plate">等待離場車輛...</div>
+          <div class="cam-subtext" id="exit-cam-detail">偵測車牌出場、阻擋不在場車牌並結算金額</div>
+        </div>
+      </div>
+      <div class="gate-bar">
+        <span>出口柵門狀態：</span>
+        <span class="gate-status gate-closed" id="exit-gate-status">⛔ 柵門放下 (待機中)</span>
+      </div>
+      <div class="manual-input-group">
+        <input type="text" id="input-exit-plate" placeholder="鍵盤輸入欲出場的場內車牌..." maxlength="10" onkeydown="if(event.key==='Enter') handleManualExit()">
+        <button class="warning" onclick="handleManualExit()">⌨️ 偵測出場</button>
+      </div>
+      <div class="receipt-card" id="receipt-card">
+        <div><span class="k">最近結算車牌：</span><strong class="v" id="rec-plate">尚無</strong></div>
+        <div><span class="k">進場 / 出場：</span><strong class="v" id="rec-times">--:-- / --:--</strong></div>
+        <div><span class="k">停車時長：</span><strong class="v" id="rec-duration">0 分 (0 hr)</strong></div>
+        <div><span class="k">實收金額：</span><strong class="fee" id="rec-fee">$0</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="main-layout">
+    <div class="panel">
+      <h2>
+        <span>停車場平面配置圖 (點擊藍色車位可直接觸發該車出場)</span>
+        <span style="font-size: 0.78rem; font-weight: normal; color: #94a3b8;">
+          🟢 空位 &nbsp; 🔵 停車中 &nbsp; 🟠 繳費離場(10分)
+        </span>
+      </h2>
+
+      <div class="gate-section">
+        <div class="gate-header">
+          <span>🚧 入口排隊緩衝區 (上限 3 輛，客滿且排滿 3 台時第 4 輛直接離開)</span>
+          <span id="queue-count-text">目前排隊：0 / 3</span>
+        </div>
+        <div class="queue-grid" id="queue-grid"></div>
+      </div>
+
+      <div class="parking-grid" id="parking-grid"></div>
+    </div>
+
+    <div class="panel">
+      <h2>
+        <span>資料庫與辨識紀錄日誌</span>
+        <button class="secondary" style="padding: 3px 9px; font-size: 0.75rem;" onclick="clearLogs()">清除</button>
+      </h2>
+      <div class="log-container" id="log-container"></div>
+    </div>
+  </div>
+
+  <script>
+    const MAX_SPOTS = 20;
+    const MAX_QUEUE = 3;
+    const ENTRY_TIME = 5;
+    const EXIT_TIME = 10;
+    const MIN_STAY = 20;
+    const DAILY_CAP = 300;
+    const TIME_STEP = 5;
+    const MINUTES_PER_DAY = 1440;
+
+    let spots = new Array(MAX_SPOTS).fill(null);
+    let queue = [];
+    let currentMinute = 0;
+    let day = 1;
+    let dailyRevenue = 0;
+    let totalServed = 0;
+    let lostCustomers = 0;
+    let settlementLogs = []; // 儲存完整出場結算紀錄 (供 CSV 匯出)
+
+    // 暫時警示狀態 (讓 Webcam 紅框顯示幾秒後自然恢復，不卡住模擬)
+    let entryAlert = null; // { plate, message, expiresAt }
+    let exitAlert = null;  // { plate, message, expiresAt }
+
+    let isRunning = true;
+    let autoSpawnEnabled = true;
+    let tickIntervalMs = 1000;
+    let timerId = null;
+
+    function generatePlate() {
+      const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+      let prefix = "";
+      for (let i = 0; i < 3; i++) prefix += letters.charAt(Math.floor(Math.random() * letters.length));
+      const num = Math.floor(1000 + Math.random() * 9000);
+      return `${prefix}-${num}`;
+    }
+
+    function formatTime(totalMins) {
+      const h = Math.floor((totalMins / 60) % 24);
+      const m = totalMins % 60;
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+
+    function calculateBilling(parkedMinutes) {
+      const mins = Math.max(MIN_STAY, parkedMinutes);
+      const hours = Math.ceil(mins / 60);
+      const rawFee = hours <= 4 ? hours * 20 : (4 * 20) + (hours - 4) * 30;
+      const fee = Math.min(rawFee, DAILY_CAP);
+      return { mins, hours, fee, capped: rawFee > DAILY_CAP };
+    }
+
+    function getArrivalProbability() {
+      const hour = Math.floor((currentMinute / 60) % 24);
+      if ((hour >= 8 && hour <= 10) || (hour >= 17 && hour <= 20)) return 0.42;
+      if (hour >= 11 && hour <= 16) return 0.28;
+      return 0.10;
+    }
+
+    function addLog(message, type = "") {
+      const container = document.getElementById("log-container");
+      const div = document.createElement("div");
+      div.className = `log-item ${type}`;
+      div.innerHTML = `<strong>[${formatTime(currentMinute)}]</strong> ${message}`;
+      container.prepend(div);
+      if (container.children.length > 100) container.removeChild(container.lastChild);
+    }
+
+    function clearLogs() {
+      document.getElementById("log-container").innerHTML = "";
+    }
+
+    // 檢查車牌是否已在場內、繳費中或排隊中
+    function findActivePlateLocation(plate) {
+      if (queue.some(q => q.plate === plate)) return "入口排隊區";
+      const spotIdx = spots.findIndex(s => s && s.plate === plate);
+      if (spotIdx !== -1) {
+        return spots[spotIdx].status === "EXITING"
+          ? `出口繳費區 (車位 #${String(spotIdx + 1).padStart(2, '0')})`
+          : `場內車位 #${String(spotIdx + 1).padStart(2, '0')}`;
+      }
+      return null;
+    }
+
+    // 1. 偵測車牌入場 + 阻擋重複入場
+    function enqueueCar(customPlate = null, sourceLabel = "隨機來車") {
+      const plate = customPlate ? customPlate.trim().toUpperCase() : generatePlate();
+      const existingLoc = findActivePlateLocation(plate);
+
+      if (existingLoc) {
+        const msg = `🚫 阻擋重複入場：${plate} 已在${existingLoc}`;
+        entryAlert = { plate, message: msg, expiresAt: Date.now() + 3500 };
+        addLog(`🚫 <strong>阻擋重複入場</strong>：<strong>${plate}</strong> 目前已存在於${existingLoc}！`, "blocked");
+        updateUI();
+        return;
+      }
+
+      const emptyCount = spots.filter(s => s === null).length;
+      if (emptyCount === 0 && queue.length >= MAX_QUEUE) {
+        lostCustomers++;
+        const msg = `排隊已滿 3 台，${plate} 放棄排隊離開`;
+        entryAlert = { plate, message: msg, expiresAt: Date.now() + 3000 };
+        addLog(`🟠 客滿流失：<strong>${plate}</strong> (${sourceLabel}) 排隊滿 3 台，直接駛離。`, "lost");
+        updateUI();
+        return;
+      }
+
+      const stayDuration = Math.floor(Math.random() * (600 - MIN_STAY + 1)) + MIN_STAY;
+      queue.push({
+        plate,
+        stayDuration,
+        status: "QUEUING",
+        processTimer: 0,
+        parkStartTime: null
+      });
+
+      addLog(`🚗 <strong>偵測入場</strong>：<strong>${plate}</strong> (${sourceLabel}) 進入排隊區 (${queue.length}/3)`, "in");
+      updateUI();
+    }
+
+    function handleManualEntry() {
+      const inputEl = document.getElementById("input-entry-plate");
+      const val = inputEl.value.trim().toUpperCase();
+      enqueueCar(val || null, val ? "鍵盤手動輸入" : "隨機產生");
+      inputEl.value = "";
+    }
+
+    // 2. 偵測車牌出場 + 阻擋不在場車牌出場
+    function triggerCarExit(plateToExit, triggerSource = "時間到自動離場") {
+      const plate = plateToExit.trim().toUpperCase();
+      const spotIndex = spots.findIndex(s => s && s.plate === plate);
+
+      if (spotIndex === -1) {
+        const inQueue = queue.some(q => q.plate === plate);
+        const reason = inQueue ? "車輛仍在入口排隊，尚未停入車位" : "查無此車牌，車輛不在場內";
+        exitAlert = { plate, message: `🚫 阻擋出場：${reason}`, expiresAt: Date.now() + 3500 };
+        addLog(`🚫 <strong>阻擋不在場車牌出場</strong>：<strong>${plate}</strong>（${reason}）`, "blocked");
+        updateUI();
+        return false;
+      }
+
+      const car = spots[spotIndex];
+      if (car.status === "EXITING") {
+        const msg = `⚠️ ${plate} 已在出口繳費程序中`;
+        exitAlert = { plate, message: msg, expiresAt: Date.now() + 3000 };
+        addLog(`⚠️ <strong>重複觸發出場</strong>：<strong>${plate}</strong> 已在出口繳費區處理中。`, "blocked");
+        updateUI();
+        return true;
+      }
+
+      car.status = "EXITING";
+      car.processTimer = EXIT_TIME;
+      const preview = calculateBilling(currentMinute - car.parkStartTime);
+      addLog(`💳 <strong>偵測出場</strong> (${triggerSource})：<strong>${car.plate}</strong> (車位 #${String(spotIndex + 1).padStart(2, '0')}) 開始繳費 10 分鐘，預估 $${preview.fee}`, "out");
+      updateUI();
+      return true;
+    }
+
+    function handleManualExit() {
+      const inputEl = document.getElementById("input-exit-plate");
+      const val = inputEl.value.trim().toUpperCase();
+      if (!val) {
+        exitAlert = { plate: "未輸入車牌", message: "請先輸入欲出場的車牌號碼", expiresAt: Date.now() + 2500 };
+        updateUI();
+        return;
+      }
+      if (triggerCarExit(val, "鍵盤手動出場")) {
+        inputEl.value = "";
+      }
+    }
+
+    function simulationStep() {
+      if (autoSpawnEnabled && Math.random() < getArrivalProbability()) {
+        enqueueCar(null, "自動感應來車");
+      }
+
+      // 入口 Webcam 掃描 5 分鐘
+      if (queue.length > 0) {
+        const frontCar = queue[0];
+        const emptyIdx = spots.indexOf(null);
+
+        if (frontCar.status === "QUEUING" && emptyIdx !== -1) {
+          frontCar.status = "ENTERING";
+          frontCar.processTimer = ENTRY_TIME;
+        }
+
+        if (frontCar.status === "ENTERING") {
+          frontCar.processTimer -= TIME_STEP;
+          if (frontCar.processTimer <= 0) {
+            const targetIdx = spots.indexOf(null);
+            if (targetIdx !== -1) {
+              queue.shift();
+              frontCar.status = "PARKED";
+              frontCar.parkStartTime = currentMinute;
+              spots[targetIdx] = frontCar;
+              addLog(`✅ 進場完成：<strong>${frontCar.plate}</strong> 紀錄時間 ${formatTime(currentMinute)}，停入 #${String(targetIdx + 1).padStart(2, '0')}`, "in");
+            }
+          }
+        }
+      }
+
+      // 場內車輛與出口 Webcam 繳費 10 分鐘
+      for (let i = 0; i < MAX_SPOTS; i++) {
+        const car = spots[i];
+        if (!car) continue;
+
+        if (car.status === "PARKED") {
+          if (currentMinute - car.parkStartTime >= car.stayDuration) {
+            triggerCarExit(car.plate, "停留期滿離場");
+          }
+        } else if (car.status === "EXITING") {
+          car.processTimer -= TIME_STEP;
+          if (car.processTimer <= 0) {
+            const exitMinute = currentMinute;
+            const rawParked = exitMinute - car.parkStartTime - EXIT_TIME;
+            const billing = calculateBilling(rawParked);
+
+            dailyRevenue += billing.fee;
+            totalServed++;
+            spots[i] = null;
+
+            const record = {
+              day,
+              plate: car.plate,
+              entryTime: formatTime(car.parkStartTime),
+              exitTime: formatTime(exitMinute),
+              minutes: billing.mins,
+              hours: billing.hours,
+              fee: billing.fee,
+              capped: billing.capped
+            };
+            settlementLogs.push(record);
+            renderReceipt(record);
+
+            addLog(
+              `👋 <strong>出場結算</strong>：<strong>${record.plate}</strong>（${record.entryTime} → ${record.exitTime}，${record.minutes}分 / ${record.hours}hr）實收 <strong>$${record.fee}</strong>${record.capped ? " [已達上限]" : ""}`,
+              "out"
+            );
+          }
+        }
+      }
+
+      currentMinute += TIME_STEP;
+      if (currentMinute % MINUTES_PER_DAY === 0) {
+        addLog(`📊 <strong>第 ${day} 天 24小時結算</strong>｜總營收：$${dailyRevenue} 元｜服務：${totalServed} 輛｜流失：${lostCustomers} 輛`, "report");
+        day++;
+        dailyRevenue = 0;
+        totalServed = 0;
+        lostCustomers = 0;
+      }
+
+      updateUI();
+    }
+
+    function renderReceipt(rec) {
+      document.getElementById("rec-plate").textContent = rec.plate;
+      document.getElementById("rec-times").textContent = `${rec.entryTime} → ${rec.exitTime}`;
+      document.getElementById("rec-duration").textContent = `${rec.minutes} 分 (${rec.hours} hr)`;
+      document.getElementById("rec-fee").textContent = `$${rec.fee}${rec.capped ? " (上限)" : ""}`;
+    }
+
+    function exportCsv() {
+      if (settlementLogs.length === 0) {
+        alert("目前尚無已結算的出場紀錄可匯出。");
+        return;
+      }
+      const header = ["天數", "車牌", "進場時間", "出場時間", "停車分鐘", "計費時數", "實收金額", "達日上限"];
+      const rows = settlementLogs.map(r => [
+        r.day, r.plate, r.entryTime, r.exitTime, r.minutes, r.hours, r.fee, r.capped ? "是" : "否"
+      ]);
+      const csvContent = "\uFEFF" + [header, ...rows].map(e => e.join(",")).join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `parking_settlement_day_${day}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function updateUI() {
+      const now = Date.now();
+      if (entryAlert && now > entryAlert.expiresAt) entryAlert = null;
+      if (exitAlert && now > exitAlert.expiresAt) exitAlert = null;
+
+      document.getElementById("day-display").textContent = day;
+      document.getElementById("clock-display").textContent = formatTime(currentMinute);
+      const emptyCount = spots.filter(s => s === null).length;
+      document.getElementById("empty-display").textContent = `${emptyCount} / ${MAX_SPOTS}`;
+      document.getElementById("revenue-display").textContent = `$${dailyRevenue}`;
+      document.getElementById("served-display").textContent = totalServed;
+      document.getElementById("lost-display").textContent = lostCustomers;
+      document.getElementById("queue-count-text").textContent = `目前排隊：${queue.length} / ${MAX_QUEUE}`;
+
+      // 入口 Webcam
+      const entryBox = document.getElementById("entry-scan-box");
+      const entryPlateEl = document.getElementById("entry-cam-plate");
+      const entryDetailEl = document.getElementById("entry-cam-detail");
+      const entryGateEl = document.getElementById("entry-gate-status");
+      const scanningCar = queue.find(c => c.status === "ENTERING");
+
+      entryBox.className = "scan-box";
+      if (entryAlert) {
+        entryBox.classList.add("blocked");
+        entryPlateEl.textContent = entryAlert.plate;
+        entryDetailEl.textContent = entryAlert.message;
+        entryGateEl.textContent = "⛔ 柵門鎖定 (拒絕入場)";
+        entryGateEl.className = "gate-status gate-closed";
+      } else if (scanningCar) {
+        entryBox.classList.add("active");
+        entryPlateEl.textContent = scanningCar.plate;
+        entryDetailEl.textContent = `OCR 辨識成功！紀錄進場時間 ${formatTime(currentMinute)}，分配車位中...`;
+        entryGateEl.textContent = "🟢 柵門升起 (放行進場中)";
+        entryGateEl.className = "gate-status gate-open";
+      } else if (queue.length > 0) {
+        entryPlateEl.textContent = queue[0].plate;
+        entryDetailEl.textContent = "場內已滿，車輛於入口柵門前排隊等候空位...";
+        entryGateEl.textContent = "⛔ 柵門放下 (場滿等待中)";
+        entryGateEl.className = "gate-status gate-closed";
+      } else {
+        entryPlateEl.textContent = "等待車輛感應...";
+        entryDetailEl.textContent = "偵測車牌入場、阻擋重複入場";
+        entryGateEl.textContent = "⛔ 柵門放下 (待機中)";
+        entryGateEl.className = "gate-status gate-closed";
+      }
+
+      // 出口 Webcam
+      const exitBox = document.getElementById("exit-scan-box");
+      const exitPlateEl = document.getElementById("exit-cam-plate");
+      const exitDetailEl = document.getElementById("exit-cam-detail");
+      const exitGateEl = document.getElementById("exit-gate-status");
+      const exitingCar = spots.find(c => c && c.status === "EXITING");
+
+      exitBox.className = "scan-box";
+      if (exitAlert) {
+        exitBox.classList.add("blocked");
+        exitPlateEl.textContent = exitAlert.plate;
+        exitDetailEl.textContent = exitAlert.message;
+        exitGateEl.textContent = "⛔ 柵門鎖定 (拒絕出場)";
+        exitGateEl.className = "gate-status gate-closed";
+      } else if (exitingCar) {
+        const billing = calculateBilling(currentMinute - exitingCar.parkStartTime);
+        exitBox.classList.add("active");
+        exitPlateEl.textContent = exitingCar.plate;
+        exitDetailEl.textContent = `進場 ${formatTime(exitingCar.parkStartTime)} ｜ ${billing.mins}分 (${billing.hours}hr) ｜ 應繳 $${billing.fee} (剩餘 ${exitingCar.processTimer} 分)`;
+        exitGateEl.textContent = "🟢 繳費完成，柵門升起放行中";
+        exitGateEl.className = "gate-status gate-open";
+      } else {
+        exitPlateEl.textContent = "等待離場車輛...";
+        exitDetailEl.textContent = "偵測車牌出場、阻擋不在場車牌並結算金額";
+        exitGateEl.textContent = "⛔ 柵門放下 (待機中)";
+        exitGateEl.className = "gate-status gate-closed";
+      }
+
+      // 排隊區
+      const queueGrid = document.getElementById("queue-grid");
+      queueGrid.innerHTML = "";
+      for (let i = 0; i < MAX_QUEUE; i++) {
+        const car = queue[i];
+        const div = document.createElement("div");
+        if (car) {
+          const isScanning = car.status === "ENTERING";
+          div.className = `queue-slot occupied ${isScanning ? "scanning" : ""}`;
+          div.innerHTML = `<strong>${car.plate}</strong><span style="font-size:0.74rem;margin-top:3px;">${isScanning ? "📡 掃描中 (5分)" : `⏳ 排隊 #${i + 1}`}</span>`;
+        } else {
+          div.className = "queue-slot";
+          div.innerHTML = `<span>排隊區 #${i + 1} (空)</span>`;
+        }
+        queueGrid.appendChild(div);
+      }
+
+      // 20 個停車格
+      const parkingGrid = document.getElementById("parking-grid");
+      parkingGrid.innerHTML = "";
+      for (let i = 0; i < MAX_SPOTS; i++) {
+        const car = spots[i];
+        const spotNum = String(i + 1).padStart(2, '0');
+        const div = document.createElement("div");
+
+        if (!car) {
+          div.className = "spot";
+          div.innerHTML = `<div class="spot-top"><span>#${spotNum}</span><span>空位</span></div><div class="spot-plate" style="color:#10b981;">EMPTY</div><div class="spot-info">可停放</div>`;
+        } else {
+          const isExiting = car.status === "EXITING";
+          const billing = calculateBilling(currentMinute - car.parkStartTime);
+          div.className = `spot ${isExiting ? "exiting" : "parked"}`;
+          if (!isExiting) {
+            div.title = "點擊此車位立即觸發該車出場辨識";
+            div.onclick = () => triggerCarExit(car.plate, "點擊車位觸發出場");
+          }
+          div.innerHTML = `
+            <div class="spot-top"><span>#${spotNum}</span><span>${isExiting ? "繳費中" : `進:${formatTime(car.parkStartTime)}`}</span></div>
+            <div class="spot-plate">${car.plate}</div>
+            <div class="spot-info">${isExiting ? `出口繳費剩 ${car.processTimer} 分` : `已停 ${Math.max(0, currentMinute - car.parkStartTime)}分 / $${billing.fee}`}</div>
+          `;
+        }
+        parkingGrid.appendChild(div);
+      }
+    }
+
+    function startTimer() {
+      if (timerId) clearInterval(timerId);
+      timerId = setInterval(simulationStep, tickIntervalMs);
+    }
+
+    function toggleSimulation() {
+      const btn = document.getElementById("btn-toggle");
+      if (isRunning) {
+        clearInterval(timerId);
+        isRunning = false;
+        btn.textContent = "▶️ 繼續模擬";
+        btn.classList.add("warning");
+      } else {
+        startTimer();
+        isRunning = true;
+        btn.textContent = "⏸️ 暫停模擬";
+        btn.classList.remove("warning");
+      }
+    }
+
+    function toggleSpeed() {
+      const btn = document.getElementById("btn-speed");
+      if (tickIntervalMs === 1000) {
+        tickIntervalMs = 200;
+        btn.textContent = "⚡ 速度：5x (快轉)";
+      } else {
+        tickIntervalMs = 1000;
+        btn.textContent = "⚡ 速度：1x (1秒=5分)";
+      }
+      if (isRunning) startTimer();
+    }
+
+    function toggleAutoSpawn() {
+      const btn = document.getElementById("btn-autospawn");
+      autoSpawnEnabled = !autoSpawnEnabled;
+      btn.textContent = autoSpawnEnabled ? "🤖 自動隨機來車：開啟" : "🤖 自動隨機來車：關閉 (純手動)";
+      btn.classList.toggle("warning", !autoSpawnEnabled);
+    }
+
+    updateUI();
+    addLog("🚀 智慧停車場系統啟動（已啟用重複入場阻擋、不在場出場阻擋與結算明細卡）。");
+    startTimer();
+  </script>
+</body>
+</html>
